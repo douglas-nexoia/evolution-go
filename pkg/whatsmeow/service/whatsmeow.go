@@ -639,6 +639,31 @@ func (w whatsmeowService) StartClient(cd *ClientData) {
 	}
 }
 
+type webhookMedia interface {
+	GetFileLength() uint64
+	GetMimetype() string
+}
+
+// Media is downloaded and base64-encoded into the webhook payload in memory, so
+// unbounded sizes OOM the process; skip what nobody receives or is over the limit.
+func (mycli *MyClient) webhookMediaSkipReason(isGroup bool, media webhookMedia) string {
+	enabled := func(v string) bool { return v == "enabled" || v == "true" }
+	inst := mycli.Instance
+	hasDestination := (inst.Webhook != "" && inst.Webhook != "disabled") ||
+		enabled(inst.RabbitmqEnable) || enabled(inst.NatsEnable) || enabled(inst.WebSocketEnable) ||
+		mycli.config.AmqpGlobalEnabled || mycli.config.NatsGlobalEnabled
+
+	switch {
+	case !hasDestination:
+		return "no_destination"
+	case isGroup && !mycli.config.WebhookFilesGroups:
+		return "group"
+	case mycli.config.WebhookFilesMaxBytes > 0 && int64(media.GetFileLength()) > mycli.config.WebhookFilesMaxBytes:
+		return "too_large"
+	}
+	return ""
+}
+
 var waVersionMu sync.Mutex
 
 // Used when the WhatsApp Web lookup fails, so startup never falls back to the library's stale default.
@@ -1433,6 +1458,47 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 				associatedImg != nil || associatedAudio != nil || associatedDocument != nil ||
 				associatedVideo != nil || associatedSticker != nil {
 				isMedia = true
+			}
+
+			if isMedia {
+				var media webhookMedia
+				switch {
+				case img != nil:
+					media = img
+				case audio != nil:
+					media = audio
+				case document != nil:
+					media = document
+				case video != nil:
+					media = video
+				case sticker != nil:
+					media = sticker
+				case associatedImg != nil:
+					media = associatedImg
+				case associatedAudio != nil:
+					media = associatedAudio
+				case associatedDocument != nil:
+					media = associatedDocument
+				case associatedVideo != nil:
+					media = associatedVideo
+				case associatedSticker != nil:
+					media = associatedSticker
+				}
+
+				if reason := mycli.webhookMediaSkipReason(evt.Info.IsGroup, media); reason != "" {
+					mycli.loggerWrapper.GetLogger(mycli.userID).LogInfo("[%s] Media not downloaded (%s) - ID: %s, Size: %d bytes", mycli.userID, reason, evt.Info.ID, media.GetFileLength())
+					if reason != "no_destination" {
+						messageMap, ok := dataMap["Message"].(map[string]interface{})
+						if !ok {
+							messageMap = make(map[string]interface{})
+						}
+						messageMap["mediaSkipped"] = reason
+						messageMap["fileLength"] = media.GetFileLength()
+						messageMap["mimetype"] = media.GetMimetype()
+						dataMap["Message"] = messageMap
+					}
+					isMedia = false
+				}
 			}
 
 			if isMedia {

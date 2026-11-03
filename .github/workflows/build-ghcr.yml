@@ -20,6 +20,7 @@ jobs:
         run: |
           echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/evolution-go" >> "$GITHUB_OUTPUT"
           echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -35,9 +36,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ steps.img.outputs.name }}:${{ steps.img.outputs.version }}-setwaversion
-            ${{ steps.img.outputs.name }}:${{ steps.img.outputs.version }}-setwaversion-${{ github.sha }}
+            ${{ steps.img.outputs.name }}:${{ steps.img.outputs.version }}-eixo-${{ steps.img.outputs.sha }}
           build-args: |
-            VERSION=${{ steps.img.outputs.version }}-setwaversion
+            VERSION=${{ steps.img.outputs.version }}-eixo-${{ steps.img.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

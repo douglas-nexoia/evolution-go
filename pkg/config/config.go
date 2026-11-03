@@ -29,6 +29,8 @@ type Config struct {
 	WaDebug              string
 	LogType              string
 	WebhookFiles         bool
+	WebhookFilesMaxBytes int64
+	WebhookFilesGroups   bool
 	ConnectOnStartup     bool
 	OsName               string
 	AmqpUrl              string
@@ -240,6 +242,16 @@ func Load() *Config {
 		webhookFiles = "true"
 	}
 
+	// 0 disables the limit.
+	webhookFilesMaxMB := 15
+	if v := os.Getenv(config_env.WEBHOOK_FILES_MAX_MB); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			webhookFilesMaxMB = n
+		}
+	}
+
+	webhookFilesGroups := os.Getenv(config_env.WEBHOOK_FILES_GROUPS) == "true"
+
 	connectOnStartup := os.Getenv(config_env.CONNECT_ON_STARTUP)
 	if connectOnStartup == "" {
 		connectOnStartup = "false"
@@ -350,6 +362,8 @@ func Load() *Config {
 		WaDebug:              waDebug,
 		LogType:              logType,
 		WebhookFiles:         webhookFiles == "true",
+		WebhookFilesMaxBytes: int64(webhookFilesMaxMB) * 1024 * 1024,
+		WebhookFilesGroups:   webhookFilesGroups,
 		ConnectOnStartup:     connectOnStartup == "true",
 		OsName:               osName,
 		AmqpUrl:              amqpUrl,
