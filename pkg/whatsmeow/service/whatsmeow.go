@@ -130,6 +130,12 @@ type MyClient struct {
 	loggerWrapper      *logger_wrapper.LoggerManager
 	qrcodeCount        int
 	passkeyCeremony    *ceremony.Store
+	// stayIdle is set before signalling the kill channel when the session is
+	// gone (QR timeout/max-count, LoggedOut). The kill handler then leaves the
+	// instance idle instead of restarting it into a new, endless QR cycle.
+	// Written before the channel send and read after the receive, so the
+	// channel provides the happens-before ordering.
+	stayIdle bool
 }
 
 func (mycli *MyClient) persistMessageAsync(message message_model.Message) {
@@ -629,6 +635,15 @@ func (w whatsmeowService) StartClient(cd *ClientData) {
 				go mycli.service.SendToGlobalQueues(postMap["event"].(string), values, mycli.userID)
 			}
 
+			// No paired session left (QR timeout/max-count, logout, device
+			// removed): restarting would open a new QR cycle every ~2 min
+			// forever, burning memory. Stay idle until /instance/connect is
+			// called again (e.g. the "generate QR" button in the CRM).
+			if mycli.stayIdle || client.Store.ID == nil {
+				w.loggerWrapper.GetLogger(cd.Instance.Id).LogInfo("[%s] No paired session — staying idle until /instance/connect is called", cd.Instance.Id)
+				return
+			}
+
 			// restart client
 			w.loggerWrapper.GetLogger(cd.Instance.Id).LogInfo("[%s] Restarting client", cd.Instance.Id)
 			w.StartClient(cd)
@@ -908,6 +923,7 @@ func (mycli *MyClient) teardownQR(reason string, forceLogout bool) {
 	// maps (it is the single writer for this instance). Blocking send mirrors
 	// the original timeout branch so the signal is never dropped.
 	mycli.loggerWrapper.GetLogger(instanceID).LogWarn("[%s] QR timeout — signaling kill channel", instanceID)
+	mycli.stayIdle = true
 	if killChan, exists := mycli.killChannel[instanceID]; exists {
 		killChan <- true
 	}
@@ -1997,7 +2013,9 @@ func (mycli *MyClient) myEventHandler(rawEvt interface{}) {
 			}
 		}
 
-		// Agora mata o canal DEPOIS de enviar o evento
+		// Agora mata o canal DEPOIS de enviar o evento. A sessão acabou: o
+		// handler do kill deixa a instância parada em vez de abrir QR em loop.
+		mycli.stayIdle = true
 		mycli.killChannel[mycli.userID] <- true
 	case *events.ChatPresence:
 		doWebhook = true
